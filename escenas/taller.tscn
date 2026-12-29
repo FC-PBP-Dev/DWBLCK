@@ -1,0 +1,15 @@
+[gd_scene format=3 uid="uid://bouyin2ougkk5"]
+
+[ext_resource type="Script" uid="uid://dvkr1m62mlrm0" path="res://modulos/tiempo/modulo_tiempo.gd" id="1_f4dsp"]
+
+[node name="Taller" type="Node2D" unique_id=1786848079]
+
+[node name="MapaSuelo" type="TileMapLayer" parent="." unique_id=113928474]
+
+[node name="Entidades" type="Node2D" parent="." unique_id=1759012013]
+
+[node name="HUD" type="CanvasLayer" parent="." unique_id=1183917012]
+
+[node name="ModuloTiempo" type="Node" parent="." unique_id=1874719463]
+script = ExtResource("1_f4dsp")
+ejecutar_prueba_al_iniciar = false
