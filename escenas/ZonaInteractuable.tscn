@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://el10xh4ec8sq"]
+
+[ext_resource type="Script" uid="uid://cisai5oh81nla" path="res://escenas/zona_interactuable.gd" id="1_7exm7"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_4ojml"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_amknu"]
+
+[node name="ZonaInteractuable" type="Area2D" unique_id=1092938529]
+script = ExtResource("1_7exm7")
+
+[node name="ColisionZona" type="CollisionShape2D" parent="." unique_id=2005190690]
+shape = SubResource("RectangleShape2D_4ojml")
+
+[node name="CuerpoVisual" type="ColorRect" parent="." unique_id=66990614]
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="Etiqueta" type="Label" parent="." unique_id=289616816]
+offset_right = 40.0
+offset_bottom = 23.0
+
+[node name="CuerpoSolido" type="StaticBody2D" parent="." unique_id=1188953991]
+
+[node name="ColisionSolida" type="CollisionShape2D" parent="CuerpoSolido" unique_id=1702256874]
+shape = SubResource("RectangleShape2D_amknu")

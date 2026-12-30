@@ -1,10 +1,3 @@
-# Caché local de Godot 4 (se regenera sola al abrir el proyecto)
+# Godot 4+ specific ignores
 .godot/
-
-# Compilaciones temporales de Android y traducciones generadas
 /android/
-*.translation
-
-# Archivos temporales del sistema operativo
-.DS_Store
-Thumbs.db

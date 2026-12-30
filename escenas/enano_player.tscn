@@ -1,0 +1,26 @@
+[gd_scene format=3 uid="uid://cnynmm1n1vppo"]
+
+[ext_resource type="Script" uid="uid://c6s6j5bcgjrol" path="res://escenas/enano_player.gd" id="1_gb1jw"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_ubdat"]
+
+[sub_resource type="RectangleShape2D" id="RectangleShape2D_55rja"]
+
+[node name="EnanoPlayer" type="CharacterBody2D" unique_id=720828642]
+script = ExtResource("1_gb1jw")
+
+[node name="CuerpoVisual" type="ColorRect" parent="." unique_id=881952159]
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="FrenteVisual" type="ColorRect" parent="." unique_id=272818208]
+offset_right = 40.0
+offset_bottom = 40.0
+
+[node name="ColisionCuerpo" type="CollisionShape2D" parent="." unique_id=913252126]
+shape = SubResource("RectangleShape2D_ubdat")
+
+[node name="DetectorInteraccion" type="Area2D" parent="." unique_id=486520365]
+
+[node name="ColisionDetector" type="CollisionShape2D" parent="DetectorInteraccion" unique_id=1073129251]
+shape = SubResource("RectangleShape2D_55rja")
