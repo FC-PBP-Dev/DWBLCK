@@ -10,7 +10,7 @@
 [ext_resource type="Script" uid="uid://dgpsndyob32g6" path="res://escenas/sala_gris.gd" id="7_flh06"]
 [ext_resource type="PackedScene" uid="uid://el10xh4ec8sq" path="res://escenas/ZonaInteractuable.tscn" id="8_gcnev"]
 [ext_resource type="PackedScene" uid="uid://cnynmm1n1vppo" path="res://escenas/enano_player.tscn" id="9_gcnev"]
-[ext_resource type="Script" uid="uid://bi8d1i8hn07ng" path="res://escenas/ui/controles_tactiles_temp.gd" id="11_4g0c7"]
+[ext_resource type="Script" uid="uid://bo78ksql2c8cn" path="res://escenas/ui/hug_taller.gd" id="11_4g0c7"]
 
 [node name="Taller" type="Node2D" unique_id=1786848079]
 script = ExtResource("1_8buty")
@@ -40,7 +40,6 @@ ejecutar_prueba_al_iniciar = false
 
 [node name="ModuloInventario" type="Node" parent="." unique_id=266916]
 script = ExtResource("5_vgmc4")
-ejecutar_prueba_al_iniciar = false
 
 [node name="ModuloFabricacion" type="Node" parent="." unique_id=2089514659]
 script = ExtResource("6_hscwn")

@@ -1,24 +1,26 @@
 # Ruta: res://modulos/inventario/modulo_inventario.gd
-# Versión: v0.1.0 | Fecha: 2026-12-29
-# Módulo de inventario: gestión de mochila de viaje (con límite) y almacén del taller.
+# Versión: v0.2.0 | Fecha: 2026-12-30
+# Módulo de inventario: mochila por ranuras/stacks (12->36: mochila/carreta/drones) y almacén del taller.
 extends Node
 
 # --- SEÑALES DEL MÓDULO ---
 signal inventario_lleno(destino: String, id_item: String, sobrante: int)
 signal stock_cambiado(destino: String, id_item: String, cantidad_actual: int)
 signal transferencia_completada(origen: String, destino: String, items_movidos: Dictionary, sobrantes: Dictionary)
+signal capacidad_cambiada(ranuras_max: int, fuentes: Dictionary)
 
 # --- CONSTANTES ---
-const VERSION_MODULO: String = "0.1.0"
+const VERSION_MODULO: String = "0.2.0"
 const DESTINO_MOCHILA: String = "carga_viaje"
 const DESTINO_ALMACEN: String = "almacen_taller"
 
 # --- INTERRUPTOR EN EL INSPECTOR ---
-@export var ejecutar_prueba_al_iniciar: bool = true
+@export var ejecutar_prueba_al_iniciar: bool = false
 
 
 func _ready() -> void:
-	print("ModuloInventario v%s listo | Mochila: %d/%d | Tipos en almacén: %d" % [
+	DatosJuego.recalcular_capacidad_mochila()
+	print("ModuloInventario v%s listo | Ranuras mochila: %d/%d | Tipos en almacén: %d" % [
 		VERSION_MODULO,
 		obtener_usado_mochila(),
 		obtener_capacidad_mochila(),
@@ -29,26 +31,88 @@ func _ready() -> void:
 		_ejecutar_prueba_rapida()
 
 
-# --- 1. CONSULTAS Y CAPACIDAD ---
+# --- 1. CONSULTAS, RANURAS Y CAPACIDAD ---
 func obtener_capacidad_mochila() -> int:
-	return maxi(0, int(DatosJuego.inventario.get("capacidad_mochila_max", 0)))
+	return maxi(0, int(DatosJuego.inventario.get("capacidad_ranuras_max", 0)))
 
 
 func obtener_usado_mochila() -> int:
-	return DatosJuego.obtener_total_carga_viaje()
+	return DatosJuego.obtener_ranuras_usadas()
 
 
 func obtener_espacio_libre_mochila() -> int:
 	return maxi(0, obtener_capacidad_mochila() - obtener_usado_mochila())
 
 
+func obtener_unidades_mochila() -> int:
+	return DatosJuego.obtener_total_carga_viaje()
+
+
 func esta_mochila_llena() -> bool:
 	return obtener_espacio_libre_mochila() <= 0
+
+
+func obtener_fuentes_capacidad() -> Dictionary:
+	return DatosJuego.inventario["fuentes_capacidad"].duplicate(true)
+
+
+func establecer_fuente_capacidad(fuente: String, ranuras: int) -> Dictionary:
+	var fuentes: Dictionary = DatosJuego.inventario["fuentes_capacidad"]
+	if not fuentes.has(fuente):
+		return { "exito": false, "motivo": "fuente_invalida", "ranuras_max": obtener_capacidad_mochila() }
+
+	var otros: int = 0
+	for k in fuentes.keys():
+		if str(k) != fuente:
+			otros += maxi(0, int(fuentes[k]))
+
+	var permitido_fuente: int = clampi(ranuras, 0, maxi(0, DatosJuego.CAPACIDAD_RANURAS_TOPE - otros))
+	fuentes[fuente] = permitido_fuente
+	var nuevo_max: int = DatosJuego.recalcular_capacidad_mochila()
+	capacidad_cambiada.emit(nuevo_max, obtener_fuentes_capacidad())
+	DatosJuego.notificar_cambio("inventario")
+	return {
+		"exito": true,
+		"motivo": "",
+		"fuente": fuente,
+		"asignado": permitido_fuente,
+		"ranuras_max": nuevo_max,
+	}
+
+
+func obtener_stack_max(id_item: String) -> int:
+	return DatosJuego.obtener_stack_max(id_item)
+
+
+func obtener_ranuras_mochila() -> Array[Dictionary]:
+	var resultado: Array[Dictionary] = []
+	var ranuras: Array = DatosJuego.inventario["ranuras_viaje"]
+	for i in range(ranuras.size()):
+		var raw: Variant = ranuras[i]
+		if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+			resultado.append({})
+			continue
+		var slot: Dictionary = raw
+		var id_item: String = str(slot.get("id", ""))
+		var info: Dictionary = DatosJuego.obtener_info_item(id_item)
+		resultado.append({
+			"indice": i,
+			"id": id_item,
+			"cantidad": int(slot.get("cantidad", 0)),
+			"stack_max": int(info["stack_max"]),
+			"tamano": str(info["tamano"]),
+			"nombre": str(info["nombre"]),
+			"icono_corto": str(info["icono_corto"]),
+			"color_icono": str(info["color_icono"]),
+		})
+	return resultado
 
 
 func obtener_cantidad(id_item: String, destino: String = DESTINO_ALMACEN) -> int:
 	if not _es_destino_valido(destino) or id_item == "":
 		return 0
+	if destino == DESTINO_MOCHILA:
+		DatosJuego.sincronizar_carga_viaje()
 	var contenedor: Dictionary = DatosJuego.inventario[destino]
 	return int(contenedor.get(id_item, 0))
 
@@ -62,15 +126,13 @@ func tiene_cantidad(id_item: String, cantidad: int, destino: String = DESTINO_AL
 func obtener_resumen_inventario(destino: String = DESTINO_ALMACEN) -> Dictionary:
 	if not _es_destino_valido(destino):
 		return {}
+	if destino == DESTINO_MOCHILA:
+		DatosJuego.sincronizar_carga_viaje()
 	return DatosJuego.inventario[destino].duplicate(true)
 
 
 func obtener_nombre_item(id_item: String) -> String:
-	if DatosJuego.TABLA_MINERALES.has(id_item):
-		return str(DatosJuego.TABLA_MINERALES[id_item].get("nombre", id_item))
-	if DatosJuego.TABLA_RECETAS.has(id_item):
-		return str(DatosJuego.TABLA_RECETAS[id_item].get("nombre", id_item))
-	return id_item
+	return DatosJuego.obtener_nombre_item(id_item)
 
 
 # --- 2. ALTAS Y BAJAS ---
@@ -93,24 +155,69 @@ func agregar_item(id_item: String, cantidad: int, destino: String = DESTINO_MOCH
 			"total_item": 0,
 		}
 
-	var contenedor: Dictionary = DatosJuego.inventario[destino]
-	var agregado: int = cantidad
-	var sobrante: int = 0
-
 	if destino == DESTINO_MOCHILA:
-		var espacio_libre: int = obtener_espacio_libre_mochila()
-		agregado = mini(cantidad, espacio_libre)
-		sobrante = cantidad - agregado
+		return _agregar_en_ranuras_mochila(id_item, cantidad)
 
-	var total_item: int = int(contenedor.get(id_item, 0))
+	var almacen: Dictionary = DatosJuego.inventario[DESTINO_ALMACEN]
+	var total_item: int = int(almacen.get(id_item, 0)) + cantidad
+	almacen[id_item] = total_item
+	stock_cambiado.emit(DESTINO_ALMACEN, id_item, total_item)
+	DatosJuego.notificar_cambio("inventario")
+	return {
+		"exito": true,
+		"motivo": "",
+		"agregado": cantidad,
+		"sobrante": 0,
+		"total_item": total_item,
+	}
+
+
+func _agregar_en_ranuras_mochila(id_item: String, cantidad: int) -> Dictionary:
+	var ranuras: Array = DatosJuego.inventario["ranuras_viaje"]
+	var stack_max: int = obtener_stack_max(id_item)
+	var restante: int = cantidad
+
+	# Pasada 1: completar stacks existentes del mismo ítem
+	for i in range(ranuras.size()):
+		if restante <= 0:
+			break
+		var raw: Variant = ranuras[i]
+		if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+			continue
+		var slot: Dictionary = raw
+		if str(slot.get("id", "")) != id_item:
+			continue
+		var actual: int = int(slot.get("cantidad", 0))
+		var libre_stack: int = maxi(0, stack_max - actual)
+		if libre_stack > 0:
+			var poner: int = mini(restante, libre_stack)
+			slot["cantidad"] = actual + poner
+			ranuras[i] = slot
+			restante -= poner
+
+	# Pasada 2: abrir ranuras vacías con tope stack_max
+	for i in range(ranuras.size()):
+		if restante <= 0:
+			break
+		var raw: Variant = ranuras[i]
+		if not (raw is Dictionary) or not (raw as Dictionary).is_empty():
+			continue
+		var poner: int = mini(restante, stack_max)
+		ranuras[i] = { "id": id_item, "cantidad": poner }
+		restante -= poner
+
+	var agregado: int = cantidad - restante
+	var sobrante: int = restante
+
+	DatosJuego.sincronizar_carga_viaje()
+	var total_item: int = int(DatosJuego.inventario[DESTINO_MOCHILA].get(id_item, 0))
+
 	if agregado > 0:
-		total_item += agregado
-		contenedor[id_item] = total_item
-		stock_cambiado.emit(destino, id_item, total_item)
+		stock_cambiado.emit(DESTINO_MOCHILA, id_item, total_item)
 		DatosJuego.notificar_cambio("inventario")
 
 	if sobrante > 0:
-		inventario_lleno.emit(destino, id_item, sobrante)
+		inventario_lleno.emit(DESTINO_MOCHILA, id_item, sobrante)
 
 	if agregado == 0:
 		return {
@@ -155,9 +262,11 @@ func quitar_item(id_item: String, cantidad: int, origen: String = DESTINO_ALMACE
 			"restante": 0,
 		}
 
-	var contenedor: Dictionary = DatosJuego.inventario[origen]
-	var actual: int = int(contenedor.get(id_item, 0))
+	if origen == DESTINO_MOCHILA:
+		return _quitar_de_ranuras_mochila(id_item, cantidad)
 
+	var almacen: Dictionary = DatosJuego.inventario[DESTINO_ALMACEN]
+	var actual: int = int(almacen.get(id_item, 0))
 	if actual < cantidad:
 		return {
 			"exito": false,
@@ -168,13 +277,56 @@ func quitar_item(id_item: String, cantidad: int, origen: String = DESTINO_ALMACE
 
 	var restante: int = actual - cantidad
 	if restante > 0:
-		contenedor[id_item] = restante
+		almacen[id_item] = restante
 	else:
-		contenedor.erase(id_item)
+		almacen.erase(id_item)
 
-	stock_cambiado.emit(origen, id_item, restante)
+	stock_cambiado.emit(DESTINO_ALMACEN, id_item, restante)
 	DatosJuego.notificar_cambio("inventario")
+	return {
+		"exito": true,
+		"motivo": "",
+		"quitado": cantidad,
+		"restante": restante,
+	}
 
+
+func _quitar_de_ranuras_mochila(id_item: String, cantidad: int) -> Dictionary:
+	var actual_total: int = obtener_cantidad(id_item, DESTINO_MOCHILA)
+	if actual_total < cantidad:
+		return {
+			"exito": false,
+			"motivo": "stock_insuficiente",
+			"quitado": 0,
+			"restante": actual_total,
+		}
+
+	var ranuras: Array = DatosJuego.inventario["ranuras_viaje"]
+	var por_quitar: int = cantidad
+
+	# Recorrer al revés para consumir primero los stacks parciales del final
+	for i in range(ranuras.size() - 1, -1, -1):
+		if por_quitar <= 0:
+			break
+		var raw: Variant = ranuras[i]
+		if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+			continue
+		var slot: Dictionary = raw
+		if str(slot.get("id", "")) != id_item:
+			continue
+		var en_slot: int = int(slot.get("cantidad", 0))
+		if en_slot <= por_quitar:
+			por_quitar -= en_slot
+			ranuras[i] = {}
+		else:
+			slot["cantidad"] = en_slot - por_quitar
+			ranuras[i] = slot
+			por_quitar = 0
+
+	DatosJuego.sincronizar_carga_viaje()
+	var restante: int = int(DatosJuego.inventario[DESTINO_MOCHILA].get(id_item, 0))
+	stock_cambiado.emit(DESTINO_MOCHILA, id_item, restante)
+	DatosJuego.notificar_cambio("inventario")
 	return {
 		"exito": true,
 		"motivo": "",
@@ -193,10 +345,24 @@ func quitar_de_almacen(id_item: String, cantidad: int) -> Dictionary:
 
 # --- 3. TRANSFERENCIAS ENTRE MOCHILA Y ALMACÉN ---
 func depositar_todo_en_almacen() -> Dictionary:
-	var mochila: Dictionary = DatosJuego.inventario[DESTINO_MOCHILA]
+	var ranuras: Array = DatosJuego.inventario["ranuras_viaje"]
 	var almacen: Dictionary = DatosJuego.inventario[DESTINO_ALMACEN]
+	var movidos: Dictionary = {}
 
-	if mochila.is_empty():
+	for i in range(ranuras.size()):
+		var raw: Variant = ranuras[i]
+		if not (raw is Dictionary) or (raw as Dictionary).is_empty():
+			continue
+		var slot: Dictionary = raw
+		var id_item: String = str(slot.get("id", ""))
+		var cant: int = int(slot.get("cantidad", 0))
+		if id_item == "" or cant <= 0:
+			ranuras[i] = {}
+			continue
+		movidos[id_item] = int(movidos.get(id_item, 0)) + cant
+		ranuras[i] = {}
+
+	if movidos.is_empty():
 		return {
 			"exito": false,
 			"motivo": "mochila_vacia",
@@ -204,29 +370,20 @@ func depositar_todo_en_almacen() -> Dictionary:
 			"sobrantes": {},
 		}
 
-	var movidos: Dictionary = {}
-	var claves: Array = mochila.keys()
-
-	for id_raw in claves:
+	for id_raw in movidos.keys():
 		var id_item: String = str(id_raw)
-		var cantidad: int = int(mochila[id_raw])
-		if cantidad <= 0:
-			continue
-
-		var nuevo_total_alm: int = int(almacen.get(id_item, 0)) + cantidad
-		almacen[id_item] = nuevo_total_alm
-		movidos[id_item] = cantidad
-
+		var cant_mov: int = int(movidos[id_raw])
+		var nuevo_alm: int = int(almacen.get(id_item, 0)) + cant_mov
+		almacen[id_item] = nuevo_alm
 		stock_cambiado.emit(DESTINO_MOCHILA, id_item, 0)
-		stock_cambiado.emit(DESTINO_ALMACEN, id_item, nuevo_total_alm)
+		stock_cambiado.emit(DESTINO_ALMACEN, id_item, nuevo_alm)
 
-	mochila.clear()
+	DatosJuego.sincronizar_carga_viaje()
 	transferencia_completada.emit(DESTINO_MOCHILA, DESTINO_ALMACEN, movidos, {})
 	DatosJuego.notificar_cambio("inventario")
-
 	return {
-		"exito": not movidos.is_empty(),
-		"motivo": "" if not movidos.is_empty() else "mochila_vacia",
+		"exito": true,
+		"motivo": "",
 		"movidos": movidos,
 		"sobrantes": {},
 	}
@@ -249,10 +406,7 @@ func transferir_item(id_item: String, cantidad: int, origen: String, destino: St
 			"sobrante": cantidad,
 		}
 
-	var dict_origen: Dictionary = DatosJuego.inventario[origen]
-	var dict_destino: Dictionary = DatosJuego.inventario[destino]
-	var disponible: int = int(dict_origen.get(id_item, 0))
-
+	var disponible: int = obtener_cantidad(id_item, origen)
 	if disponible < cantidad:
 		return {
 			"exito": false,
@@ -261,47 +415,38 @@ func transferir_item(id_item: String, cantidad: int, origen: String, destino: St
 			"sobrante": cantidad,
 		}
 
-	var movido: int = cantidad
-	var sobrante: int = 0
 	if destino == DESTINO_MOCHILA:
-		var espacio_libre: int = obtener_espacio_libre_mochila()
-		movido = mini(cantidad, espacio_libre)
-		sobrante = cantidad - movido
-
-	if sobrante > 0:
-		inventario_lleno.emit(destino, id_item, sobrante)
-
-	if movido == 0:
+		var res_add: Dictionary = _agregar_en_ranuras_mochila(id_item, cantidad)
+		var movido: int = int(res_add["agregado"])
+		var sobrante: int = int(res_add["sobrante"])
+		if movido > 0:
+			quitar_item(id_item, movido, DESTINO_ALMACEN)
+			var sobs: Dictionary = {}
+			if sobrante > 0:
+				sobs[id_item] = sobrante
+			transferencia_completada.emit(origen, destino, { id_item: movido }, sobs)
 		return {
-			"exito": false,
-			"motivo": "mochila_llena",
-			"movido": 0,
+			"exito": movido > 0,
+			"motivo": "" if movido > 0 else "mochila_llena",
+			"movido": movido,
 			"sobrante": sobrante,
 		}
 
-	var restante_origen: int = disponible - movido
-	if restante_origen > 0:
-		dict_origen[id_item] = restante_origen
-	else:
-		dict_origen.erase(id_item)
-
-	var nuevo_destino: int = int(dict_destino.get(id_item, 0)) + movido
-	dict_destino[id_item] = nuevo_destino
-
-	var sobrantes: Dictionary = {}
-	if sobrante > 0:
-		sobrantes[id_item] = sobrante
-
-	stock_cambiado.emit(origen, id_item, restante_origen)
-	stock_cambiado.emit(destino, id_item, nuevo_destino)
-	transferencia_completada.emit(origen, destino, { id_item: movido }, sobrantes)
-	DatosJuego.notificar_cambio("inventario")
-
+	var res_q: Dictionary = quitar_item(id_item, cantidad, DESTINO_MOCHILA)
+	if not bool(res_q["exito"]):
+		return {
+			"exito": false,
+			"motivo": str(res_q["motivo"]),
+			"movido": 0,
+			"sobrante": cantidad,
+		}
+	agregar_item(id_item, cantidad, DESTINO_ALMACEN)
+	transferencia_completada.emit(origen, destino, { id_item: cantidad }, {})
 	return {
 		"exito": true,
 		"motivo": "",
-		"movido": movido,
-		"sobrante": sobrante,
+		"movido": cantidad,
+		"sobrante": 0,
 	}
 
 
@@ -315,85 +460,36 @@ func _es_destino_valido(destino: String) -> bool:
 	return destino == DESTINO_MOCHILA or destino == DESTINO_ALMACEN
 
 
-func _formatear_stock(contenedor: Dictionary) -> String:
-	if contenedor.is_empty():
-		return "vacío"
-	var partes: PackedStringArray = PackedStringArray()
-	for id_raw in contenedor.keys():
-		var id_item: String = str(id_raw)
-		partes.append("%s=%d" % [obtener_nombre_item(id_item), int(contenedor[id_raw])])
-	return ", ".join(partes)
-
-
 # --- 6. PRUEBA AUTOMÁTICA TEMPORAL (restaura el estado al terminar) ---
 func _ejecutar_prueba_rapida() -> void:
-	print("--- [Prueba ModuloInventario] Inicio ---")
+	print("--- [Prueba ModuloInventario v0.2.0 Ranuras/Stacks] Inicio ---")
+	var fuentes_prev: Dictionary = DatosJuego.inventario["fuentes_capacidad"].duplicate(true)
+	var ranuras_prev: Array = DatosJuego.inventario["ranuras_viaje"].duplicate(true)
+	var almacen_prev: Dictionary = DatosJuego.inventario[DESTINO_ALMACEN].duplicate(true)
 
-	# Guardar estado previo para dejar DatosJuego intacto
-	var cap_previa: int = int(DatosJuego.inventario["capacidad_mochila_max"])
-	var carga_previa: Dictionary = DatosJuego.inventario[DESTINO_MOCHILA].duplicate(true)
-	var almacen_previo: Dictionary = DatosJuego.inventario[DESTINO_ALMACEN].duplicate(true)
-
-	print("1) Estado inicial -> mochila=%d/%d | almacén: %s" % [
-		obtener_usado_mochila(),
-		obtener_capacidad_mochila(),
-		_formatear_stock(DatosJuego.inventario[DESTINO_ALMACEN]),
+	var r_cob: Dictionary = agregar_a_mochila("mineral_cobre", 12) # stack 10 -> 2 ranuras (10 + 2)
+	var r_lin: Dictionary = agregar_a_mochila("lingote_cobre", 7)  # stack 5 -> 2 ranuras (5 + 2)
+	print("1) 12 Cobre (stack 10) + 7 Lingotes (stack 5) -> ok=%s/%s | ranuras=%d/%d | unidades=%d" % [
+		str(r_cob["exito"]), str(r_lin["exito"]), obtener_usado_mochila(), obtener_capacidad_mochila(), obtener_unidades_mochila()
 	])
 
-	var res_cobre: Dictionary = agregar_a_mochila("mineral_cobre", 8)
-	print("2) Guardar 8 Cobre en mochila -> éxito=%s | agregado=%d | sobrante=%d | mochila=%d/%d" % [
-		str(res_cobre["exito"]),
-		int(res_cobre["agregado"]),
-		int(res_cobre["sobrante"]),
-		obtener_usado_mochila(),
-		obtener_capacidad_mochila(),
+	var r_dag: Dictionary = agregar_a_mochila("daga_cobre", 10) # stack 1 -> caben 8 en las 8 ranuras libres, sobran 2
+	print("2) 10 Dagas (stack 1) en 8 libres -> agregado=%d | sobrante=%d | ranuras=%d/%d | llena=%s" % [
+		int(r_dag["agregado"]), int(r_dag["sobrante"]), obtener_usado_mochila(), obtener_capacidad_mochila(), str(esta_mochila_llena())
 	])
 
-	var res_carbon: Dictionary = agregar_a_mochila("mineral_carbon", 6)
-	print("3) Guardar 6 Carbón (caben 4) -> éxito=%s | agregado=%d | sobrante=%d | mochila=%d/%d | llena=%s" % [
-		str(res_carbon["exito"]),
-		int(res_carbon["agregado"]),
-		int(res_carbon["sobrante"]),
-		obtener_usado_mochila(),
-		obtener_capacidad_mochila(),
-		str(esta_mochila_llena()),
+	var r_cap: Dictionary = establecer_fuente_capacidad("carreta", 6)
+	print("3) Activar carreta +6 -> ranuras=%d/%d (esperado 12/18)" % [
+		obtener_usado_mochila(), int(r_cap["ranuras_max"])
 	])
 
-	var res_hierro: Dictionary = agregar_a_mochila("mineral_hierro", 1)
-	print("4) Guardar 1 Hierro con mochila llena -> éxito=%s | motivo=%s | sobrante=%d" % [
-		str(res_hierro["exito"]),
-		str(res_hierro["motivo"]),
-		int(res_hierro["sobrante"]),
+	var r_dep: Dictionary = depositar_todo_en_almacen()
+	print("4) Depositar todo -> éxito=%s | ranuras=%d/%d | Cobre en alm=%d" % [
+		str(r_dep["exito"]), obtener_usado_mochila(), obtener_capacidad_mochila(), obtener_cantidad("mineral_cobre", DESTINO_ALMACEN)
 	])
 
-	var res_dep: Dictionary = depositar_todo_en_almacen()
-	print("5) Depositar mochila -> éxito=%s | mochila=%d/%d | almacén: %s" % [
-		str(res_dep["exito"]),
-		obtener_usado_mochila(),
-		obtener_capacidad_mochila(),
-		_formatear_stock(DatosJuego.inventario[DESTINO_ALMACEN]),
-	])
-
-	var res_falta: Dictionary = quitar_de_almacen("mineral_hierro", 2)
-	print("6) Quitar 2 Hierro (sin stock) -> éxito=%s | motivo=%s" % [
-		str(res_falta["exito"]),
-		str(res_falta["motivo"]),
-	])
-
-	var res_quitar: Dictionary = quitar_de_almacen("mineral_cobre", 4)
-	var res_trans: Dictionary = transferir_item("mineral_carbon", 3, DESTINO_ALMACEN, DESTINO_MOCHILA)
-	print("7) Quitar 4 Cobre (ok=%s) + pasar 3 Carbón a mochila (ok=%s, mov=%d) -> almacén: %s | mochila=%d/%d" % [
-		str(res_quitar["exito"]),
-		str(res_trans["exito"]),
-		int(res_trans["movido"]),
-		_formatear_stock(DatosJuego.inventario[DESTINO_ALMACEN]),
-		obtener_usado_mochila(),
-		obtener_capacidad_mochila(),
-	])
-
-	# Restaurar estado original
-	DatosJuego.inventario["capacidad_mochila_max"] = cap_previa
-	DatosJuego.inventario[DESTINO_MOCHILA] = carga_previa
-	DatosJuego.inventario[DESTINO_ALMACEN] = almacen_previo
-
-	print("--- [Prueba ModuloInventario] Fin ---")
+	DatosJuego.inventario["fuentes_capacidad"] = fuentes_prev
+	DatosJuego.inventario["ranuras_viaje"] = ranuras_prev
+	DatosJuego.inventario[DESTINO_ALMACEN] = almacen_prev
+	DatosJuego.recalcular_capacidad_mochila()
+	print("--- [Prueba ModuloInventario v0.2.0] Fin ---")
